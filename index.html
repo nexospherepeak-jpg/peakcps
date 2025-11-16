@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Advanced CPS Detector</title>
+<style>
+  body { font-family: Arial; background: #111; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 20px;}
+  h1 { margin-bottom: 10px; }
+  #click-btn { font-size: 18px; padding: 15px 30px; margin: 10px; cursor: pointer; border: none; border-radius: 8px; background: #28a745; color: white; }
+  canvas { background: #222; border-radius: 8px; margin-top: 20px; }
+  #results { margin-top: 15px; }
+</style>
+</head>
+<body>
+
+<h1>Pro CPS Detector</h1>
+<button id="click-btn">Click Me!</button>
+<div id="results">
+  <p>Total Clicks: <span id="total">0</span></p>
+  <p>Current CPS: <span id="cps">0</span></p>
+  <p>Suspicious Level: <span id="suspicious">Likely Human</span></p>
+</div>
+<canvas id="graph" width="600" height="200"></canvas>
+<button id="download">Download CSV</button>
+
+<script>
+const btn = document.getElementById('click-btn');
+const totalEl = document.getElementById('total');
+const cpsEl = document.getElementById('cps');
+const suspiciousEl = document.getElementById('suspicious');
+const canvas = document.getElementById('graph');
+const ctx = canvas.getContext('2d');
+const downloadBtn = document.getElementById('download');
+
+let clickTimes = [];
+let cpsData = [];
+let suspiciousData = [];
+
+btn.addEventListener('click', () => {
+  clickTimes.push(Date.now());
+  totalEl.textContent = clickTimes.length;
+});
+
+// Utility to calculate per-second CPS
+function calculateCPS() {
+  const now = Date.now();
+  // Keep last 10s for smooth graph
+  const oneSecAgo = now - 1000;
+  const lastSecondClicks = clickTimes.filter(t => t > oneSecAgo);
+  const cps = lastSecondClicks.length;
+
+  // Features for suspicious detection
+  const intervals = [];
+  for (let i = 1; i < lastSecondClicks.length; i++) {
+    intervals.push(lastSecondClicks[i] - lastSecondClicks[i-1]);
+  }
+  let variance = intervals.length > 1 ? intervals.reduce((a,b) => a + Math.pow(b - intervals.reduce((x,y)=>x+y)/intervals.length,2),0)/intervals.length : 0;
+
+  // Scores based on patterns
+  let lowVarianceScore = variance < 30 ? 100 : 0; // very uniform = bot-like
+  let highCPSScore = cps >= 15 ? Math.min((cps-15)*10,100) : 0;
+  let uniformityScore = variance < 50 ? 100 : 0;
+  let burstScore = intervals.length > 0 && Math.max(...intervals) - Math.min(...intervals) > 200 ? 0 : 50;
+
+  let suspiciousScore = (lowVarianceScore*0.4 + highCPSScore*0.3 + uniformityScore*0.2 + burstScore*0.1);
+  suspiciousScore = Math.min(100, Math.round(suspiciousScore));
+
+  // Map to label
+  let label = '';
+  if (suspiciousScore <= 14) label = 'Likely Human';
+  else if (suspiciousScore <= 25) label = 'Might Be Macro/Auto';
+  else if (suspiciousScore <= 50) label = 'Maybe Macro/Auto';
+  else label = 'Likely Macro/Auto';
+
+  cpsEl.textContent = cps;
+  suspiciousEl.textContent = label;
+
+  // Save for graph
+  cpsData.push(cps);
+  suspiciousData.push(suspiciousScore);
+  if (cpsData.length > 60) cpsData.shift();
+  if (suspiciousData.length > 60) suspiciousData.shift();
+
+  drawGraph();
+}
+
+// Draw live graph
+function drawGraph() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  ctx.beginPath();
+  ctx.strokeStyle = 'lime';
+  for (let i=0; i<cpsData.length; i++) {
+    const x = i*(canvas.width/60);
+    const y = canvas.height - (cpsData[i]/20)*canvas.height;
+    if (i===0) ctx.moveTo(x,y);
+    else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.strokeStyle = 'orange';
+  for (let i=0; i<suspiciousData.length; i++) {
+    const x = i*(canvas.width/60);
+    const y = canvas.height - (suspiciousData[i]/100)*canvas.height;
+    if (i===0) ctx.moveTo(x,y);
+    else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+}
+
+setInterval(calculateCPS, 1000);
+
+// CSV download
+downloadBtn.addEventListener('click', () => {
+  let csv = 'Second,CPS,SuspiciousScore\n';
+  for (let i=0; i<cpsData.length; i++) {
+    csv += `${i+1},${cpsData[i]},${suspiciousData[i]}\n`;
+  }
+  const blob = new Blob([csv], {type: 'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'cps_results.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+</script>
+
+</body>
+</html>
+
